@@ -135,7 +135,7 @@ jobs:
         run: docker logs taskboard
 
       - name: Vulnerability scan (fail on fixable HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@latest
+        uses: aquasecurity/trivy-action@v0.28.0
         with:
           image-ref: ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
           severity: CRITICAL,HIGH

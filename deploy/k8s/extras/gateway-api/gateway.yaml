@@ -1,0 +1,42 @@
+# OPTIONAL (chapter 04): expose taskboard through the Gateway API instead of Ingress.
+# Gateway API is the successor of Ingress: roles are split between the platform team
+# (GatewayClass/Gateway) and the app team (HTTPRoute).
+#
+# Prereqs: Gateway API CRDs (Traefik's chart ships them; otherwise install the
+# "standard-install.yaml" from github.com/kubernetes-sigs/gateway-api/releases) and
+# Traefik installed with providers.kubernetesGateway.enabled=true (our values file does).
+#
+#   kubectl apply -f deploy/k8s/extras/gateway-api/gateway.yaml
+#   curl http://taskboard-gw.localtest.me/healthz
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: taskboard-gw
+  namespace: taskboard-local
+spec:
+  gatewayClassName: traefik
+  listeners:
+    - name: web
+      protocol: HTTP
+      port: 8000            # must equal Traefik's "web" entrypoint port INSIDE the Traefik pod
+      hostname: taskboard-gw.localtest.me
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: taskboard
+  namespace: taskboard-local
+spec:
+  parentRefs:
+    - name: taskboard-gw
+  hostnames:
+    - taskboard-gw.localtest.me
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      backendRefs:
+        - name: taskboard
+          port: 80

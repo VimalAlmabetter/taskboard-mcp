@@ -1,0 +1,18 @@
+# Keep the build context small and secrets out of the image
+.venv/
+.git/
+.github/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+*.pyc
+.env
+.env.*
+deploy/
+docker-lab/
+azure-pipelines/
+tests/
+scripts/
+Dockerfile
+docker-compose.yml
+scratch/

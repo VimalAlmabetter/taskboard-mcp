@@ -1,0 +1,170 @@
+# =============================================================================
+# Azure DevOps equivalent of .github/workflows/ci.yml  (REFERENCE / SUGGESTION ONLY)
+# Not used in the local labs - see notes chapter 08 for the full mapping.
+#
+# Assumed Azure resources (names are examples):
+#   - Azure Container Registry  : acrtaskboard.azurecr.io
+#   - ADO service connections   : "sc-acr-taskboard"   (Docker Registry, workload identity federation)
+#                                 "sc-azure-taskboard" (Azure Resource Manager, workload identity federation)
+#   - ADO environments          : "taskboard-dev", "taskboard-prod" (approvals + checks on prod)
+#   - Variable group            : "taskboard-common" (linked to Azure Key Vault)
+#   - GitOps repo (Azure Repos) : this same repo; Argo CD on AKS watches deploy/k8s/overlays/*
+# =============================================================================
+
+trigger:
+  branches:
+    include: [main]
+  paths:
+    exclude:
+      - deploy/*
+      - "*.md"
+
+pr:
+  branches:
+    include: [main]
+
+variables:
+  - group: taskboard-common
+  - name: acrLoginServer
+    value: acrtaskboard.azurecr.io
+  - name: imageRepository
+    value: taskboard-mcp
+  - name: tag
+    value: sha-$(Build.SourceVersion)          # full SHA; shorten with a script step if preferred
+  - name: isMain
+    value: ${{ eq(variables['Build.SourceBranch'], 'refs/heads/main') }}
+
+pool:
+  vmImage: ubuntu-latest                      # or your self-hosted / Managed DevOps Pool
+
+stages:
+  # ------------------------------------------------------------ 1. quality
+  - stage: Test
+    jobs:
+      - job: LintAndTest
+        steps:
+          - script: |
+              curl -LsSf https://astral.sh/uv/install.sh | sh
+              echo "##vso[task.prependpath]$HOME/.local/bin"
+            displayName: Install uv
+          - script: uv sync --frozen
+            displayName: Install dependencies
+          - script: |
+              uv run ruff check .
+              uv run ruff format --check .
+            displayName: Lint
+          - script: uv run pytest -q --junitxml=$(Common.TestResultsDirectory)/junit.xml
+            displayName: Unit tests
+          - task: PublishTestResults@2
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: $(Common.TestResultsDirectory)/junit.xml
+
+      - job: ValidateManifests
+        steps:
+          - script: |
+              for overlay in local dev prod; do
+                kubectl kustomize deploy/k8s/overlays/$overlay > $overlay.yaml
+              done
+              curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz
+              ./kubeconform -strict -summary -ignore-missing-schemas *.yaml
+            displayName: Render + validate overlays
+
+  # ---------------------------------------------- 2. build, smoke, scan, push
+  - stage: Build
+    dependsOn: Test
+    jobs:
+      - job: Image
+        steps:
+          - task: Docker@2
+            displayName: Build image
+            inputs:
+              command: build
+              repository: $(acrLoginServer)/$(imageRepository)
+              tags: $(tag)
+              arguments: --build-arg VERSION=$(tag) --build-arg GIT_SHA=$(Build.SourceVersion)
+
+          - script: |
+              docker run -d --name taskboard -p 8000:8000 -e MCP_API_TOKEN=ci-token \
+                $(acrLoginServer)/$(imageRepository):$(tag)
+              for i in $(seq 1 30); do curl -fs localhost:8000/healthz && break; sleep 1; done
+              curl -LsSf https://astral.sh/uv/install.sh | sh && export PATH=$HOME/.local/bin:$PATH
+              uv run --frozen python scripts/smoke_test.py --url http://localhost:8000/mcp --token ci-token --calls 3
+            displayName: Container smoke test
+
+          - script: |
+              docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+                image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
+                $(acrLoginServer)/$(imageRepository):$(tag)
+            displayName: Trivy scan
+            # Alternative: Microsoft Defender for Containers scans images in ACR automatically.
+
+          - task: Docker@2
+            displayName: Push to ACR
+            condition: and(succeeded(), eq(variables.isMain, true))
+            inputs:
+              command: push
+              containerRegistry: sc-acr-taskboard
+              repository: $(imageRepository)
+              tags: $(tag)
+
+  # ---------------------------------------------- 3. GitOps hand-off to Argo CD
+  - stage: UpdateDevOverlay
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables.isMain, true))
+    jobs:
+      - deployment: BumpDev
+        environment: taskboard-dev               # gives you deployment history in ADO
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  persistCredentials: true        # lets git push use the build identity
+                - script: |
+                    yq -i '(.images[] | select(.name == "taskboard-mcp")) |= (.newName = "$(acrLoginServer)/$(imageRepository)" | .newTag = "$(tag)")' \
+                      deploy/k8s/overlays/dev/kustomization.yaml
+                    git config user.email "ado-pipeline@example.com"
+                    git config user.name  "ADO Pipeline"
+                    git commit -am "deploy(dev): taskboard-mcp $(tag) [skip ci]"
+                    git push origin HEAD:main
+                  displayName: Commit new tag (Argo CD deploys it)
+                  # Requires: Project Settings -> Repositories -> <repo> -> Security ->
+                  # "<Project> Build Service" -> Contribute = Allow
+
+  # ------------------------------ 4. Promotion to prod behind an approval gate
+  - stage: PromoteProd
+    dependsOn: UpdateDevOverlay
+    condition: and(succeeded(), eq(variables.isMain, true))
+    jobs:
+      - deployment: BumpProd
+        environment: taskboard-prod              # configure Approvals & checks on this environment
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  persistCredentials: true
+                - script: |
+                    git pull origin main
+                    yq -i '(.images[] | select(.name == "taskboard-mcp")) |= (.newName = "$(acrLoginServer)/$(imageRepository)" | .newTag = "$(tag)")' \
+                      deploy/k8s/overlays/prod/kustomization.yaml
+                    git commit -am "deploy(prod): taskboard-mcp $(tag) [skip ci]"
+                    git push origin HEAD:main
+                  displayName: Promote tag to prod overlay
+
+# -----------------------------------------------------------------------------
+# NON-GitOps alternative (push-based, for teams without Argo CD):
+#   - task: KubernetesManifest@1
+#     inputs:
+#       action: deploy
+#       connectionType: azureResourceManager
+#       azureSubscriptionConnection: sc-azure-taskboard
+#       azureResourceGroup: rg-taskboard
+#       kubernetesCluster: aks-taskboard
+#       namespace: taskboard-dev
+#       manifests: rendered/dev.yaml
+#       containers: $(acrLoginServer)/$(imageRepository):$(tag)
+# Downside: the pipeline needs cluster credentials and drift is not auto-corrected.
+# -----------------------------------------------------------------------------

@@ -1,0 +1,29 @@
+# Replaces the local Ingress with a TLS-enabled one. cert-manager sees the annotation,
+# issues a certificate for the host and stores it in Secret "taskboard-tls".
+#   curl -k https://taskboard-local.localtest.me/healthz      (-k: our CA isn't trusted by the OS)
+# A Traefik router with TLS only matches TLS connections, so this route is HTTPS-only:
+# plain http://... returns 404 until you re-apply the local overlay (chapter 04).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: taskboard
+  namespace: taskboard-local
+  annotations:
+    cert-manager.io/cluster-issuer: mcp-lab-ca
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [taskboard-local.localtest.me]
+      secretName: taskboard-tls
+  rules:
+    - host: taskboard-local.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: taskboard
+                port:
+                  name: http

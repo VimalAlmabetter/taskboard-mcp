@@ -1,0 +1,31 @@
+# AppProject = guard rails for what Argo CD may deploy for this team:
+# only from our repo, only into taskboard-* namespaces, only these kinds.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: taskboard
+  namespace: argocd
+spec:
+  description: taskboard MCP server
+  sourceRepos:
+    - https://github.com/vimalalmabetter/taskboard-mcp.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: taskboard-*
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: "", kind: ResourceQuota }
+    - { group: "", kind: LimitRange }
+    - { group: apps, kind: Deployment }
+    - { group: autoscaling, kind: HorizontalPodAutoscaler }
+    - { group: policy, kind: PodDisruptionBudget }
+    - { group: networking.k8s.io, kind: Ingress }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: bitnami.com, kind: SealedSecret }
+  # Exercise (chapter 06): add a syncWindows block so prod can only sync on weekdays
+  # 09:00-17:00. Left out by default so you can practise in the evenings.

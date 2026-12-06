@@ -1,0 +1,74 @@
+# OPTIONAL (chapter 07): Prometheus scraping + alerts via kube-prometheus-stack.
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
+#        -n monitoring --create-namespace \
+#        --set grafana.adminPassword=admin \
+#        --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false \
+#        --set prometheus.prometheusSpec.ruleSelectorNilUsesHelmValues=false
+#   kubectl apply -f deploy/k8s/extras/monitoring/monitoring.yaml
+#
+# NOTE: our NetworkPolicy only admits traefik + same-namespace traffic. To let Prometheus
+# scrape, also apply the "allow-prometheus" policy at the bottom of this file.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: taskboard
+  namespace: taskboard-local
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: taskboard
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: taskboard-alerts
+  namespace: taskboard-local
+spec:
+  groups:
+    - name: taskboard
+      rules:
+        - alert: TaskboardToolErrorRateHigh
+          expr: |
+            sum(rate(taskboard_tool_calls_total{outcome="error"}[5m]))
+              / clamp_min(sum(rate(taskboard_tool_calls_total[5m])), 1e-9) > 0.05
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "More than 5% of MCP tool calls are failing"
+        - alert: TaskboardToolLatencyP95High
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(taskboard_tool_duration_seconds_bucket[5m]))) > 0.5
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "p95 MCP tool latency above 500ms"
+        - alert: TaskboardNoReadyPods
+          expr: kube_deployment_status_replicas_available{deployment="taskboard"} < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "taskboard has no available replicas"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus
+  namespace: taskboard-local
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: taskboard
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8000

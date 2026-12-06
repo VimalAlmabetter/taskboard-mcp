@@ -1,0 +1,25 @@
+# Guard rails for the whole namespace: total budget + defaults for containers
+# that forget to declare resources.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: taskboard-quota
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 4Gi
+    limits.memory: 8Gi
+    pods: "20"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: taskboard-defaults
+spec:
+  limits:
+    - type: Container
+      default:
+        memory: 256Mi
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi

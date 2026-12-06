@@ -1,0 +1,15 @@
+# Non-secret configuration. Secrets (MCP_API_TOKEN) live in the Secret "taskboard-secrets".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: taskboard-config
+  labels:
+    app.kubernetes.io/name: taskboard
+data:
+  APP_ENV: base
+  LOG_LEVEL: INFO
+  LOG_FORMAT: json
+  STORE_BACKEND: redis
+  REDIS_URL: redis://taskboard-redis:6379/0
+  STATELESS_HTTP: "true"
+  GRACEFUL_TIMEOUT: "20"

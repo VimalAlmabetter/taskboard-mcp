@@ -1,0 +1,33 @@
+# DEV overlay - owned by Argo CD (auto-sync). The CI pipeline rewrites `newName`/`newTag`
+# below on every merge to main (`yq -i` in ci.yml, job update-dev-overlay) and commits it.
+# The Secret "taskboard-secrets" is NOT in Git: create it once per cluster:
+#   kubectl -n taskboard-dev create secret generic taskboard-secrets \
+#     --from-literal=MCP_API_TOKEN=dev-token-change-me
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: taskboard-dev
+
+resources:
+  - namespace.yaml
+  - ../../base
+
+images:
+  - name: taskboard-mcp
+    newName: ghcr.io/vimalalmabetter/taskboard-mcp
+    newTag: replaced-by-ci
+
+patches:
+  - target: { kind: ConfigMap, name: taskboard-config }
+    patch: |-
+      - op: replace
+        path: /data/APP_ENV
+        value: dev
+      - op: replace
+        path: /data/LOG_LEVEL
+        value: DEBUG
+  - target: { kind: Ingress, name: taskboard }
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: taskboard-dev.localtest.me

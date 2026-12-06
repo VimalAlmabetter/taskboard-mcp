@@ -1,0 +1,37 @@
+# LOCAL overlay - used in chapters 03/04 with an image you built yourself and
+# loaded into kind (`kind load docker-image taskboard-mcp:1.0.0 --name mcp-lab`).
+#   kubectl apply -k deploy/k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: taskboard-local
+
+resources:
+  - namespace.yaml
+  - ../../base
+
+images:
+  - name: taskboard-mcp
+    newName: taskboard-mcp
+    newTag: 1.0.0
+
+# LEARNING ONLY: a generated Secret with a literal token. Fine on a laptop, never in Git
+# for real environments (dev/prod create the Secret out-of-band or use Sealed Secrets).
+secretGenerator:
+  - name: taskboard-secrets
+    literals:
+      - MCP_API_TOKEN=local-dev-token
+generatorOptions:
+  disableNameSuffixHash: true
+
+patches:
+  - target: { kind: ConfigMap, name: taskboard-config }
+    patch: |-
+      - op: replace
+        path: /data/APP_ENV
+        value: local
+  - target: { kind: Ingress, name: taskboard }
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: taskboard-local.localtest.me

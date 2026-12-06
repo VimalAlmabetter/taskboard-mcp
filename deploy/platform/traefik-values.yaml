@@ -1,0 +1,47 @@
+# Traefik as the Ingress controller for the kind cluster.
+#   helm repo add traefik https://traefik.github.io/charts && helm repo update
+#   helm upgrade --install traefik traefik/traefik -n traefik --create-namespace \
+#        -f deploy/platform/traefik-values.yaml
+#
+# Why Traefik and not ingress-nginx? The community ingress-nginx project was retired
+# in 2026 (no more fixes). Traefik supports both the classic Ingress API and the
+# newer Gateway API, so you can learn both on one controller.
+deployment:
+  replicas: 1
+
+nodeSelector:
+  ingress-ready: "true"          # run on the control-plane node that owns hostPort 80/443
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+
+service:
+  type: NodePort
+
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    nodePort: 30443
+
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+
+providers:
+  kubernetesIngress:
+    enabled: true
+  kubernetesGateway:
+    enabled: true               # lets you try deploy/k8s/extras/gateway-api later
+
+logs:
+  access:
+    enabled: true
+
+# A NodePort Service has no external IP, so Traefik would leave Ingress status.loadBalancer
+# empty and Argo CD would show the Ingress as "Progressing" forever (chapter 06).
+# Publishing 127.0.0.1 matches how we reach it (host port 80 -> NodePort 30080).
+additionalArguments:
+  - "--providers.kubernetesingress.ingressendpoint.ip=127.0.0.1"

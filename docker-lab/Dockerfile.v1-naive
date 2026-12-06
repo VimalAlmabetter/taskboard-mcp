@@ -1,0 +1,19 @@
+# =============================================================================
+# Iteration 1 - the "it works!" Dockerfile                      (lesson 2.6)
+# Deliberately NAIVE. It builds and runs, but has at least 6 problems.
+# Find them before reading lesson 2.6, section "What's wrong with v1".
+#
+#   docker build -f docker-lab/Dockerfile.v1-naive -t taskboard-mcp:v1 .
+#   docker run --rm -p 8000:8000 -e MCP_API_TOKEN=dev-token taskboard-mcp:v1
+# =============================================================================
+FROM python:3.12
+
+WORKDIR /app
+
+COPY . .
+
+RUN pip install .
+
+EXPOSE 8000
+
+CMD python -m taskboard_mcp

@@ -1,0 +1,51 @@
+# Local "mini production": app + redis, same image that goes to Kubernetes.
+#   cp .env.example .env
+#   docker compose up --build -d
+#   uv run python scripts/smoke_test.py --url http://localhost:8000/mcp --token dev-token-change-me
+name: taskboard
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
+  taskboard:
+    build:
+      context: .
+      args:
+        VERSION: 1.0.0-compose
+    image: taskboard-mcp:compose   # separate tag so compose never overwrites the kind image (1.0.0)
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: local
+      STORE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0   # service name = DNS name on the compose network
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MCP_API_TOKEN: ${MCP_API_TOKEN:?set MCP_API_TOKEN in .env}
+    depends_on:
+      redis:
+        condition: service_healthy
+    # Same hardening we'll enforce in Kubernetes
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    restart: unless-stopped
+
+volumes:
+  redis-data:

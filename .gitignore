@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+*.log
+# never commit real secrets (sealed secrets are OK - they are encrypted)
+**/secret.yaml
+!**/sealed-secret.yaml
+# your own lab helpers (lesson 2.6)
+scratch/

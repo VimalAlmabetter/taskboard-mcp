@@ -1,0 +1,27 @@
+# PROD: no `automated` block -> Argo CD shows OutOfSync after the promotion PR is merged,
+# and a human clicks SYNC (or runs `argocd app sync taskboard-prod`). Two gates:
+# PR review (what changes) + manual sync (when it changes).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: taskboard-prod
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: taskboard
+  source:
+    repoURL: https://github.com/vimalalmabetter/taskboard-mcp.git
+    targetRevision: main
+    path: deploy/k8s/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: taskboard-prod
+  syncPolicy:
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas

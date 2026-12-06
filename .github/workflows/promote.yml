@@ -1,0 +1,82 @@
+# =============================================================================
+# Promote an already-tested image from dev to prod - by pull request.
+# Actions tab -> "promote-to-prod" -> Run workflow (optionally give a tag).
+# Merging the PR changes Git; Argo CD then shows taskboard-prod as OutOfSync and a
+# human syncs it. Same image digest that ran in dev - build once, promote many.
+#
+# Repo setting required: Settings -> Actions -> General ->
+#   "Allow GitHub Actions to create and approve pull requests"
+# =============================================================================
+name: promote-to-prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to promote (e.g. sha-1a2b3c4). Empty = whatever dev runs now"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  packages: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}   # via env, never interpolated into the script (script injection)
+        run: |
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then
+            TAG=$(yq '.images[] | select(.name == "taskboard-mcp") | .newTag' deploy/k8s/overlays/dev/kustomization.yaml)
+          fi
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+            echo "::error::Invalid image tag: $TAG"
+            exit 1
+          fi
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/taskboard-mcp"
+          echo "tag=$TAG"     >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "Promoting $IMAGE:$TAG"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Fail fast if the image does not exist
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: docker buildx imagetools inspect "$IMAGE:$TAG"
+
+      - name: Update prod overlay
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          yq -i '(.images[] | select(.name == "taskboard-mcp")) |= (.newName = strenv(IMAGE) | .newTag = strenv(TAG))' \
+            deploy/k8s/overlays/prod/kustomization.yaml
+
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: promote/prod-${{ steps.tag.outputs.tag }}
+          commit-message: "deploy(prod): taskboard-mcp ${{ steps.tag.outputs.tag }}"
+          title: "Promote taskboard-mcp ${{ steps.tag.outputs.tag }} to prod"
+          body: |
+            Promotes `${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}` (already running in dev).
+
+            Checklist before merging:
+            - [ ] dev smoke test is green (`scripts/smoke_test.py` against taskboard-dev)
+            - [ ] no open alerts in dev
+            - [ ] after merge: Argo CD -> taskboard-prod -> SYNC, then watch the rollout
+          labels: promotion

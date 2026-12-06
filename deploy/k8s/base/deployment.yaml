@@ -1,0 +1,102 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: taskboard
+  labels:
+    app.kubernetes.io/name: taskboard
+    app.kubernetes.io/component: mcp-server
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: taskboard
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1          # create 1 new pod before killing an old one
+      maxUnavailable: 0    # never drop below desired capacity -> zero-downtime rollouts
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: taskboard
+        app.kubernetes.io/component: mcp-server
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: taskboard
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Spread replicas over nodes/zones so one node failure doesn't take the service down
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          nodeTaintsPolicy: Honor   # don't count tainted nodes (e.g. kind control-plane) as spread targets
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: taskboard
+      containers:
+        - name: taskboard
+          image: taskboard-mcp       # real name/tag injected by kustomize `images:`
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: taskboard-config
+          env:
+            - name: MCP_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: taskboard-secrets
+                  key: MCP_API_TOKEN
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 384Mi        # memory limit = OOM protection; no CPU limit avoids throttling
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # startup: give the app time to boot before liveness starts judging it
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          # liveness: "is the process stuck?" -> restart container. Never check dependencies here.
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          # readiness: "can I take traffic?" -> remove from Service endpoints, no restart.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5         # let Service/Ingress stop routing before SIGTERM arrives
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

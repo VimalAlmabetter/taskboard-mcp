@@ -40,6 +40,12 @@ LABEL org.opencontainers.image.title="taskboard-mcp" \
       org.opencontainers.image.revision="${GIT_SHA}" \
       org.opencontainers.image.source="https://github.com/vimalalmabetter/taskboard-mcp"
 
+# Pull in Debian security fixes newer than the base image's last build
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends --only-upgrade \
+        openssl libssl3t64 openssl-provider-legacy libzstd1 && \
+    rm -rf /var/lib/apt/lists/*
+
 # Fixed numeric UID/GID so Kubernetes `runAsNonRoot` can verify it
 RUN groupadd --gid 10001 app && \
     useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app

@@ -108,6 +108,7 @@ jobs:
         with:
           context: .
           load: true
+          pull: true
           tags: ${{ steps.vars.outputs.image }}:${{ steps.vars.outputs.tag }}
           build-args: |
             VERSION=${{ steps.vars.outputs.tag }}

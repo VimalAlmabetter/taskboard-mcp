@@ -5,20 +5,16 @@
 #     --from-literal=MCP_API_TOKEN=dev-token-change-me
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-
 namespace: taskboard-dev
-
 resources:
   - namespace.yaml
   - ../../base
-
 images:
   - name: taskboard-mcp
     newName: ghcr.io/vimalalmabetter/taskboard-mcp
-    newTag: replaced-by-ci
-
+    newTag: sha-a8667fc
 patches:
-  - target: { kind: ConfigMap, name: taskboard-config }
+  - target: {kind: ConfigMap, name: taskboard-config}
     patch: |-
       - op: replace
         path: /data/APP_ENV
@@ -26,7 +22,7 @@ patches:
       - op: replace
         path: /data/LOG_LEVEL
         value: DEBUG
-  - target: { kind: Ingress, name: taskboard }
+  - target: {kind: Ingress, name: taskboard}
     patch: |-
       - op: replace
         path: /spec/rules/0/host
